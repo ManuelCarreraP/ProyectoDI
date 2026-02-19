@@ -1,173 +1,151 @@
-import os
-import sys
 import gi
 
-# Parche de compatibilidade para Windows/MSYS2
-if sys.platform == "win32":
-    os.add_dll_directory(r"C:\msys64\mingw64\bin")
-
-gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk, Gdk
 from conexionBD import ConexionBD
+
+# Estilo visual CSS para botóns e fondo
+STYLE = b"""
+    window { background-color: #f0f2f5; }
+    .btn-fichar { background: #28a745; color: white; border-radius: 5px; font-weight: bold; padding: 6px; }
+    .btn-baixa { background: #dc3545; color: white; border-radius: 5px; font-weight: bold; padding: 6px; }
+"""
 
 
 class AppClub(Gtk.Window):
-    """Xanela principal para a xestión da plantilla de fútbol."""
+    """Xanela principal para a xestión da plantilla."""
 
     def __init__(self):
         super().__init__(title="Xestión Deportiva - Club de Fútbol")
         self.set_default_size(900, 600)
-        self.db = ConexionBD()
+        self.set_border_width(15)
+        self.db = ConexionBD()  # Inicializa a conexión coa BD
 
-        # Contedor principal con marxes
-        self.vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        self.vbox.set_margin_top(10)
-        self.vbox.set_margin_bottom(10)
-        self.vbox.set_margin_start(10)
-        self.vbox.set_margin_end(10)
+        # Aplicar estilo CSS
+        style_provider = Gtk.CssProvider()
+        style_provider.load_from_data(STYLE)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), style_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+        self.vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=15)
         self.add(self.vbox)
 
-        # --- HeaderBar (Barra superior) ---
-        hb = Gtk.HeaderBar(title="Plantilla do Primeiro Equipo")
-        hb.set_show_close_button(True)
-        self.set_titlebar(hb)
+        self.crear_formulario()
+        self.crear_taboa()
+        self.actualizar_taboa()  # Carga inicial de datos
+        self.show_all()
 
-        self.btn_novo = Gtk.Button(label="Fichar Xogador")
-        self.btn_novo.get_style_context().add_class("suggested-action")
-        self.btn_novo.connect("clicked", self.on_fichar_clicked)
-        hb.pack_start(self.btn_novo)
+    def crear_formulario(self):
+        """Crea a zona de entrada de datos."""
+        grid = Gtk.Grid(column_spacing=10, row_spacing=10)
 
-        self.btn_borrar = Gtk.Button(label="Baixa Médica/Baja")
-        self.btn_borrar.set_sensitive(False)
-        self.btn_borrar.connect("clicked", self.on_borrar_clicked)
-        hb.pack_end(self.btn_borrar)
+        self.ent_nome = Gtk.Entry(placeholder_text="Nome completo...")
+        adj = Gtk.Adjustment(value=1, lower=1, upper=99, step_increment=1)
+        self.ent_dorsal = Gtk.SpinButton(adjustment=adj)
 
-        # --- TreeView (Táboa de xogadores) ---
-        # ID, Nome, Posición, Dorsal, Lesionado (bool), Nacionalidade
-        self.liststore = Gtk.ListStore(int, str, str, int, bool, str)
-        self.treeview = Gtk.TreeView(model=self.liststore)
+        self.combo_pos = Gtk.ComboBoxText()
+        for p in ["Porteiro", "Defensa", "Medio", "Dianteiro"]:
+            self.combo_pos.append_text(p)
+        self.combo_pos.set_active(0)
 
-        # Definición de columnas con renderers adecuados
-        for i, titulo in enumerate(["ID", "Nome", "Posición", "Dorsal", "Lesionado", "Nacionalidade"]):
-            if i == 4:  # Renderer para o Booleano (Checkbox na táboa)
-                renderer = Gtk.CellRendererToggle()
-                col = Gtk.TreeViewColumn(titulo, renderer, active=i)
-            else:
-                renderer = Gtk.CellRendererText()
-                col = Gtk.TreeViewColumn(titulo, renderer, text=i)
-            self.treeview.append_column(col)
+        self.chk_lesionado = Gtk.CheckButton(label="Lesionado")
 
-        self.treeview.get_selection().connect("changed", self.on_seleccion_cambiada)
+        btn_fichar = Gtk.Button(label="Rexistrar Fichaxe")
+        btn_fichar.get_style_context().add_class("btn-fichar")
+        btn_fichar.connect("clicked", self.on_fichar_clicked)
+
+        btn_baixa = Gtk.Button(label="Baixa Definitiva")
+        btn_baixa.get_style_context().add_class("btn-baixa")
+        btn_baixa.connect("clicked", self.on_baixa_clicked)
+
+        grid.attach(Gtk.Label(label="Nome:"), 0, 0, 1, 1)
+        grid.attach(self.ent_nome, 1, 0, 1, 1)
+        grid.attach(Gtk.Label(label="Posición:"), 2, 0, 1, 1)
+        grid.attach(self.combo_pos, 3, 0, 1, 1)
+        grid.attach(Gtk.Label(label="Dorsal:"), 0, 1, 1, 1)
+        grid.attach(self.ent_dorsal, 1, 1, 1, 1)
+        grid.attach(self.chk_lesionado, 2, 1, 1, 1)
+        grid.attach(btn_fichar, 0, 2, 2, 1)
+        grid.attach(btn_baixa, 2, 2, 2, 1)
+
+        self.vbox.pack_start(grid, False, False, 0)
+
+    def crear_taboa(self):
+        """Configura a TreeView para mostrar os xogadores."""
+        self.modelo = Gtk.ListStore(int, str, str, int, str)
+        self.treeview = Gtk.TreeView(model=self.modelo)
+
+        titulos = ["ID", "Nome", "Posición", "Dorsal", "Estado"]
+        for i, t in enumerate(titulos):
+            self.treeview.append_column(Gtk.TreeViewColumn(t, Gtk.CellRendererText(), text=i))
 
         scroll = Gtk.ScrolledWindow()
         scroll.set_vexpand(True)
         scroll.add(self.treeview)
         self.vbox.pack_start(scroll, True, True, 0)
 
-        self.actualizar_taboa()
-        self.show_all()
-
-    def actualizar_taboa(self):
-        """Recarga os datos dende a base de datos."""
-        self.liststore.clear()
-        for x in self.db.obtener_todos():
-            # Traducimos o 0/1 da BD a True/False para o TreeView
-            self.liststore.append([x[0], x[1], x[2], x[3], bool(x[4]), x[5]])
-
-    def on_seleccion_cambiada(self, seleccion):
-        """Habilita o botón de borrar só se hai selección."""
-        model, treeiter = seleccion.get_selected()
-        self.btn_borrar.set_sensitive(treeiter is not None)
-
     def on_fichar_clicked(self, widget):
-        """Abre o formulario de alta de xogador."""
-        dialogo = DialogoFichaxe(self)
-        if dialogo.run() == Gtk.ResponseType.OK:
-            datos = dialogo.get_datos()
-            self.db.insertar(datos)
-            self.actualizar_taboa()
-        dialogo.destroy()
+        """Garda o xogador enviando os 6 campos que a BD require."""
+        nome = self.ent_nome.get_text().strip()
+        pos = self.combo_pos.get_active_text()
+        dorsal = int(self.ent_dorsal.get_value())
+        # Convertemos o checkbox a 1 (lesionado) ou 0 (dispoñible) para SQLite
+        lesionado = 1 if self.chk_lesionado.get_active() else 0
 
-    def on_borrar_clicked(self, widget):
-        """Elimina un xogador con confirmación."""
-        model, treeiter = self.treeview.get_selection().get_selected()
-        if treeiter:
-            nome = model[treeiter][1]
-            confirm = Gtk.MessageDialog(
+        if nome:
+            # Enviamos a tupla de 6 elementos para evitar o erro de bindings
+            self.db.insertar((nome, pos, dorsal, lesionado, "Comunitario", "Sen notas"))
+            self.actualizar_taboa()  # Actualización inmediata da lista
+            self.ent_nome.set_text("")
+
+    def on_baixa_clicked(self, widget):
+        """Elimina o xogador seleccionado tras pedir confirmación ao usuario."""
+        seleccion = self.treeview.get_selection()
+        modelo, iterador = seleccion.get_selected()
+
+        if iterador:
+            id_xogador = modelo[iterador][0]
+            nome_xogador = modelo[iterador][1]
+
+            # Crear a xanela de confirmación (Diálogo)
+            dialogo = Gtk.MessageDialog(
                 transient_for=self,
+                modal=True,
                 message_type=Gtk.MessageType.QUESTION,
                 buttons=Gtk.ButtonsType.YES_NO,
-                text=f"¿Estás seguro de dar de baixa a {nome}?"
+                text="Confirmar Baixa Definitiva"
             )
-            if confirm.run() == Gtk.ButtonsType.YES:
-                self.db.eliminar(model[treeiter][0])
+            dialogo.format_secondary_text(f"¿Estás seguro de que queres eliminar a {nome_xogador} da plantilla?")
+
+            # Agardar a resposta do usuario
+            resposta = dialogo.run()
+
+            if resposta == Gtk.ResponseType.YES:
+                self.db.eliminar(id_xogador)
                 self.actualizar_taboa()
-            confirm.destroy()
+                print(f"Sistema: {nome_xogador} foi eliminado correctamente.")
 
-
-class DialogoFichaxe(Gtk.Dialog):
-    """Formulario para engadir xogadores con controis variados."""
-
-    def __init__(self, parent):
-        super().__init__(title="Novo Fichaxe", transient_for=parent, flags=0)
-        self.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, "Fichar", Gtk.ResponseType.OK)
-        self.set_default_size(350, 400)
-
-        area = self.get_content_area()
-        grid = Gtk.Grid(column_spacing=10, row_spacing=10, margin=20)
-        area.add(grid)
-
-        # Controis variados (Requisito 40%)
-        self.entry_nome = Gtk.Entry(placeholder_text="Nome completo")
-
-        self.combo_pos = Gtk.ComboBoxText()
-        for p in ["Porteiro", "Defensa", "Centrocampista", "Dianteiro"]: self.combo_pos.append_text(p)
-        self.combo_pos.set_active(0)
-
-        self.spin_dorsal = Gtk.SpinButton.new_with_range(1, 99, 1)
-        self.check_lesion = Gtk.CheckButton(label="Atópase lesionado?")
-
-        # RadioButtons para Nacionalidade (Exemplo de Gtk.RadioButton)
-        self.radio_eu = Gtk.RadioButton.new_with_label(None, "Comunitario (EU)")
-        self.radio_ext = Gtk.RadioButton.new_with_label_from_widget(self.radio_eu, "Extracomunitario")
-
-        self.txt_obs = Gtk.TextView()
-        self.txt_obs.set_wrap_mode(Gtk.WrapMode.WORD)
-
-        # Layout no Grid
-        grid.attach(Gtk.Label(label="Nome:"), 0, 0, 1, 1)
-        grid.attach(self.entry_nome, 1, 0, 1, 1)
-        grid.attach(Gtk.Label(label="Posición:"), 0, 1, 1, 1)
-        grid.attach(self.combo_pos, 1, 1, 1, 1)
-        grid.attach(Gtk.Label(label="Dorsal:"), 0, 2, 1, 1)
-        grid.attach(self.spin_dorsal, 1, 2, 1, 1)
-        grid.attach(self.check_lesion, 1, 3, 1, 1)
-        grid.attach(self.radio_eu, 1, 4, 1, 1)
-        grid.attach(self.radio_ext, 1, 5, 1, 1)
-
-        sw = Gtk.ScrolledWindow()
-        sw.set_min_content_height(80)
-        sw.add(self.txt_obs)
-        grid.attach(Gtk.Label(label="Notas:"), 0, 6, 1, 1)
-        grid.attach(sw, 1, 6, 1, 1)
-
-        self.show_all()
-
-    def get_datos(self):
-        """Recolle os datos para a base de datos."""
-        buffer = self.txt_obs.get_buffer()
-        nac = "Comunitario" if self.radio_eu.get_active() else "Extracomunitario"
-        return (
-            self.entry_nome.get_text(),
-            self.combo_pos.get_active_text(),
-            int(self.spin_dorsal.get_value()),
-            int(self.check_lesion.get_active()),
-            nac,
-            buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False)
-        )
+            dialogo.destroy()  # Pechar o diálogo sempre
+        else:
+            # Aviso se non hai ninguén seleccionado
+            aviso = Gtk.MessageDialog(
+                transient_for=self, modal=True, message_type=Gtk.MessageType.WARNING,
+                buttons=Gtk.ButtonsType.OK, text="Selección baleira"
+            )
+            aviso.format_secondary_text("Por favor, selecciona un xogador da lista antes de premer 'Baixa'.")
+            aviso.run()
+            aviso.destroy()
+    def actualizar_taboa(self):
+        """Recarga os datos dende a BD e convérteos para a TreeView."""
+        self.modelo.clear()
+        for f in self.db.obtener_todos():
+            # Mapeamos o 1/0 a texto "Lesionado/OK" para que se vexa ben
+            estado_texto = "Lesionado" if f[4] == 1 else "OK"
+            self.modelo.append([int(f[0]), str(f[1]), str(f[2]), int(f[3]), estado_texto])
 
 
 if __name__ == "__main__":
     app = AppClub()
-    app.connect("destroy", Gtk.main_quit)
     Gtk.main()
