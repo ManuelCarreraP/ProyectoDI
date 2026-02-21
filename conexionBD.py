@@ -1,7 +1,7 @@
 import sqlite3
 
 class ConexionBD:
-    def __init__(self, nome_bd="futbol.db"):
+    def __init__(self, nome_bd="club_futbol.db"):
         self.nome_bd = nome_bd
         self.crear_taboa()
 
